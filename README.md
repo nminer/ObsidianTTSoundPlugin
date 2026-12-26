@@ -1,6 +1,6 @@
 # Tabletop Audio Player
 
-Play Tabletop Audio soundboards and playlists from links in your Obsidian notes. The plugin turns supported links into inline play buttons and provides a floating mini player for playback controls.
+Play Tabletop Audio playlists and D&D Soundboard shared mixes from links in your Obsidian notes. The plugin turns supported links into inline play buttons and provides a floating mini player for playback controls.
 
 ## Install
 
@@ -23,19 +23,33 @@ If it is not listed in the browser, install a release manually:
 
 ## Use
 
-Add a regular Markdown link to a Tabletop Audio page whose query string contains one or more numeric sound IDs. For example:
+Add a regular Markdown link to a supported audio page in a note. In Reading view, supported links become inline play buttons.
+
+### Tabletop Audio playlists
+
+Link to a Tabletop Audio page with one or more numeric sound IDs in its query string:
 
 ```markdown
 [Night in the Woods](https://tabletopaudio.com/index.html?536&535)
 ```
 
-In the rendered note, the link becomes an inline **▶ Night in the Woods** button. Click it to start the playlist. The numeric IDs play in the order they appear in the URL, so `?536&535` plays sound `536` and then sound `535`.
+Click the inline **▶ Night in the Woods** button to start the playlist. The IDs play in the order they appear in the URL, so `?536&535` plays sound `536` and then sound `535`.
 
-You can also link to one sound:
+For a single sound:
 
 ```markdown
 [Forest](https://tabletopaudio.com/index.html?536)
 ```
+
+### D&D Soundboard shared mixes
+
+Copy a **share mix** link from D&D Soundboard and add it to your note. Share links use the `dndsoundboard.com/listen/` address, followed by the mix code:
+
+```markdown
+[Dark Woods](https://dndsoundboard.com/listen/JBSYAH)
+```
+
+Click the inline button to load the shared mix and join its playback. D&D Soundboard links are supported on Obsidian desktop only; they are not available on mobile.
 
 ## Playback controls
 
@@ -45,16 +59,16 @@ When audio is loading or playing, a mini player appears near the bottom-right of
 - **Volume** — drag the slider to adjust playback volume, including down to silence.
 - **Stop** — select **■ Stop** to stop playback.
 
-The inline button also toggles playback: selecting the currently playing playlist stops it; selecting a different playlist starts that one. You can also use the Obsidian commands **Pause / Resume Tabletop Audio** and **Stop Tabletop Audio** from the Command palette.
+The inline button also toggles playback: selecting the currently playing link stops it; selecting a different link starts that one. You can also use the Obsidian commands **Pause / Resume Audio** and **Stop Audio** from the Command palette.
 
 ## Fades and looping
 
-Playback fades in when a sound starts. When moving to another playlist, the new sound fades in as the previous sound fades out, creating a brief crossfade. Stopping fades the current sound out.
+Playback fades in when a sound starts. When switching links, the new audio fades in as the previous audio fades out, creating a brief crossfade. Stopping fades the current audio out.
 
-Playlists advance automatically when each sound finishes. After the last sound, playback returns to the first and continues looping. A single-sound link also repeats.
+Tabletop Audio playlists advance automatically when each sound finishes. After the last sound, playback returns to the first and continues looping. A single-sound link also repeats. D&D Soundboard mixes play according to the shared mix and the D&D Soundboard player.
 
 ## Notes
 
-- An internet connection is required. The plugin retrieves the sound list and audio from Tabletop Audio when you start playback.
-- Use links to `tabletopaudio.com` that include numeric sound IDs in the query string; unrelated Tabletop Audio links are not converted into play buttons.
-- The plugin only sends requests to Tabletop Audio to load playback data and audio.
+- An internet connection is required. The plugin retrieves playlist data and audio from Tabletop Audio when you start playback. D&D Soundboard mixes load from the D&D Soundboard website.
+- Use Tabletop Audio links that include numeric sound IDs in the query string, or D&D Soundboard share links with a `/listen/<mix-code>` path. Other links are not converted into play buttons.
+- D&D Soundboard playback loads the shared mix in an embedded browser view, so the D&D Soundboard site handles its playback and mix content.

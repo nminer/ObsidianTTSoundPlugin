@@ -11,7 +11,6 @@ type TtaWebview = HTMLElement & {
 const FADE_MS = 2000;
 const FADE_STEPS = 20;
 
-// Update this once you inspect the Play button on dndsoundboard.com/listen/W4EDH7
 const DND_SOUNDBOARD_PLAY_SELECTOR =
   'main > button';
 
@@ -132,58 +131,7 @@ export default class TabletopAudioPlugin extends Plugin {
     this.miniBarStopBtn = stopBtn;
   }
 
-  private applyVolumeToActive() {
-    if (this.activeAudio) {
-      if (this.activeFadeTimer !== null) {
-        window.clearInterval(this.activeFadeTimer);
-        this.activeFadeTimer = null;
-      }
-      this.activeAudio.volume = this.masterVolume;
-    }
 
-    if (this.activeWebview) {
-      const vol = this.masterVolume;
-      this.activeWebview
-        .executeJavaScript(`
-          document.querySelectorAll('audio, video').forEach((m) => {
-            m.volume = ${vol};
-          });
-        `)
-        .catch(() => {});
-    }
-  }
-
-  private togglePause() {
-    if (this.playbackState === "playing") {
-      if (this.activeAudio) {
-        this.activeAudio.pause();
-      }
-      if (this.activeWebview) {
-        this.activeWebview
-          .executeJavaScript(
-            `document.querySelectorAll('audio, video').forEach((m) => m.pause());`
-          )
-          .catch(() => {});
-      }
-      this.playbackState = "paused";
-      this.syncAllUI();
-    } else if (this.playbackState === "paused") {
-      if (this.activeAudio) {
-        this.activeAudio
-          .play()
-          .catch((err) => console.error("Resume error:", err));
-      }
-      if (this.activeWebview) {
-        this.activeWebview
-          .executeJavaScript(
-            `document.querySelectorAll('audio, video').forEach((m) => m.play());`
-          )
-          .catch(() => {});
-      }
-      this.playbackState = "playing";
-      this.syncAllUI();
-    }
-  }
 
   private syncAllUI() {
     const buttons =
@@ -247,8 +195,9 @@ export default class TabletopAudioPlugin extends Plugin {
     try {
       const parsed = new URL(url);
       return (
-        parsed.hostname.includes("dndsoundboard.com") &&
-        parsed.pathname.startsWith("/listen/")
+        (parsed.hostname === "dndsoundboard.com" ||
+          parsed.hostname === "www.dndsoundboard.com") &&
+        /^\/listen\/[^/]+\/?$/.test(parsed.pathname)
       );
     } catch {
       return false;
@@ -310,6 +259,161 @@ export default class TabletopAudioPlugin extends Plugin {
   }
 
   // ---------- D&D SOUNDBOARD (off-screen <webview>) ----------
+
+private readonly webviewAudioHookScript = `
+    (() => {
+      if (window.__ttaAudioHooked) return;
+      window.__ttaAudioHooked = true;
+
+      window.__ttaVolume = 1;
+      window.__ttaMedia = new Set();
+      window.__ttaContexts = new Set();
+      window.__ttaFadeTimer = null;
+
+      // 1. Track any <audio> / new Audio() elements when played
+      const origPlay = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function (...args) {
+        window.__ttaMedia.add(this);
+        this.volume = window.__ttaVolume;
+        return origPlay.apply(this, args);
+      };
+
+      // 2. Intercept Web Audio API contexts and route through a master GainNode
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        const origConnect = AudioNode.prototype.connect;
+        AudioNode.prototype.connect = function (destination, ...rest) {
+          if (destination && destination === this.context.destination) {
+            if (!this.context.__ttaMasterGain) {
+              const gain = this.context.createGain();
+              gain.gain.value = window.__ttaVolume;
+              origConnect.call(gain, this.context.destination);
+              this.context.__ttaMasterGain = gain;
+              window.__ttaContexts.add(this.context);
+            }
+            return origConnect.call(this, this.context.__ttaMasterGain, ...rest);
+          }
+          return origConnect.call(this, destination, ...rest);
+        };
+      }
+
+      window.__ttaSetVolume = (vol) => {
+        if (window.__ttaFadeTimer) {
+          clearInterval(window.__ttaFadeTimer);
+          window.__ttaFadeTimer = null;
+        }
+        window.__ttaVolume = Math.max(0, Math.min(1, vol));
+        window.__ttaMedia.forEach((m) => {
+          try { m.volume = window.__ttaVolume; } catch {}
+        });
+        document.querySelectorAll('audio, video').forEach((m) => {
+          try { m.volume = window.__ttaVolume; } catch {}
+        });
+        window.__ttaContexts.forEach((ctx) => {
+          if (ctx.__ttaMasterGain) {
+            try { ctx.__ttaMasterGain.gain.setValueAtTime(window.__ttaVolume, ctx.currentTime); } catch {}
+          }
+        });
+      };
+
+      window.__ttaFadeTo = (targetVol, durationMs, steps) => {
+        if (window.__ttaFadeTimer) {
+          clearInterval(window.__ttaFadeTimer);
+          window.__ttaFadeTimer = null;
+        }
+        const startVol = window.__ttaVolume;
+        const clampedTarget = Math.max(0, Math.min(1, targetVol));
+        let step = 0;
+        const stepMs = Math.max(16, Math.round(durationMs / steps));
+
+        return new Promise((resolve) => {
+          window.__ttaFadeTimer = setInterval(() => {
+            step++;
+            const progress = Math.min(1, step / steps);
+            const nextVol = startVol + (clampedTarget - startVol) * progress;
+            window.__ttaVolume = nextVol;
+
+            window.__ttaMedia.forEach((m) => {
+              try { m.volume = nextVol; } catch {}
+            });
+            document.querySelectorAll('audio, video').forEach((m) => {
+              try { m.volume = nextVol; } catch {}
+            });
+            window.__ttaContexts.forEach((ctx) => {
+              if (ctx.__ttaMasterGain) {
+                try { ctx.__ttaMasterGain.gain.setValueAtTime(nextVol, ctx.currentTime); } catch {}
+              }
+            });
+
+            if (step >= steps) {
+              clearInterval(window.__ttaFadeTimer);
+              window.__ttaFadeTimer = null;
+              resolve(true);
+            }
+          }, stepMs);
+        });
+      };
+
+      window.__ttaSetPaused = (paused) => {
+        window.__ttaMedia.forEach((m) => {
+          try { paused ? m.pause() : m.play(); } catch {}
+        });
+        document.querySelectorAll('audio, video').forEach((m) => {
+          try { paused ? m.pause() : m.play(); } catch {}
+        });
+        window.__ttaContexts.forEach((ctx) => {
+          try { paused ? ctx.suspend() : ctx.resume(); } catch {}
+        });
+      };
+    })();
+  `;
+
+  private applyVolumeToActive() {
+    if (this.activeAudio) {
+      if (this.activeFadeTimer !== null) {
+        window.clearInterval(this.activeFadeTimer);
+        this.activeFadeTimer = null;
+      }
+      this.activeAudio.volume = this.masterVolume;
+    }
+
+    if (this.activeWebview) {
+      const vol = this.masterVolume;
+      this.activeWebview
+        .executeJavaScript(`window.__ttaSetVolume && window.__ttaSetVolume(${vol});`)
+        .catch(() => {});
+    }
+  }
+
+  private togglePause() {
+    if (this.playbackState === "playing") {
+      if (this.activeAudio) {
+        this.activeAudio.pause();
+      }
+      if (this.activeWebview) {
+        this.activeWebview
+          .executeJavaScript(`window.__ttaSetPaused && window.__ttaSetPaused(true);`)
+          .catch(() => {});
+      }
+      this.playbackState = "paused";
+      this.syncAllUI();
+    } else if (this.playbackState === "paused") {
+      if (this.activeAudio) {
+        this.activeAudio
+          .play()
+          .catch((err) => console.error("Resume error:", err));
+      }
+      if (this.activeWebview) {
+        this.activeWebview
+          .executeJavaScript(`window.__ttaSetPaused && window.__ttaSetPaused(false);`)
+          .catch(() => {});
+      }
+      this.playbackState = "playing";
+      this.syncAllUI();
+    }
+  }
+
+  // ---------- D&D SOUNDBOARD (off-screen <webview>) ----------
   private startDndSoundboardWebview(url: string) {
     if (!document.getElementById("tta-dnd-soundboard-webview-style")) {
       const style = createEl("style");
@@ -318,10 +422,11 @@ export default class TabletopAudioPlugin extends Plugin {
         .tta-dnd-soundboard-webview {
           position: fixed;
           top: 0;
-          left: -999px;
+          left: -9999px;
           width: 450px;
           height: 320px;
           opacity: 1;
+          pointer-events: none;
         }
       `;
       document.head.appendChild(style);
@@ -337,10 +442,10 @@ export default class TabletopAudioPlugin extends Plugin {
       void (async () => {
         if (this.activeUrl !== url || this.activeWebview !== wv) return;
 
-        // Uncomment to visually debug if the selector needs adjusting:
-        // wv.openDevTools();
-
         try {
+          // Install the hook BEFORE clicking play so new Audio() / AudioContext are captured
+          await wv.executeJavaScript(this.webviewAudioHookScript);
+
           const targetVol = this.masterVolume;
           const selector = JSON.stringify(DND_SOUNDBOARD_PLAY_SELECTOR);
           const clicked = await wv.executeJavaScript(`
@@ -352,22 +457,9 @@ export default class TabletopAudioPlugin extends Plugin {
                 if (playBtn) {
                   clearInterval(timer);
                   setTimeout(() => {
-                    const media = document.querySelectorAll('audio, video');
-                    media.forEach((m) => (m.volume = 0));
+                    window.__ttaSetVolume(0);
                     playBtn.click();
-
-                    let step = 0;
-                    const steps = ${FADE_STEPS};
-                    const stepMs = ${Math.round(FADE_MS / FADE_STEPS)};
-                    const fade = setInterval(() => {
-                      step++;
-                      const vol = Math.min(${targetVol}, (step / steps) * ${targetVol});
-                      document.querySelectorAll('audio, video').forEach((m) => {
-                        m.volume = vol;
-                      });
-                      if (step >= steps) clearInterval(fade);
-                    }, stepMs);
-
+                    window.__ttaFadeTo(${targetVol}, ${FADE_MS}, ${FADE_STEPS});
                     resolve(true);
                   }, 500);
                 } else if (attempts >= 20) {
@@ -407,36 +499,16 @@ export default class TabletopAudioPlugin extends Plugin {
     }
 
     this.fadingWebviews.add(wv);
-    wv.executeJavaScript(`
-      new Promise((resolve) => {
-        const media = Array.from(document.querySelectorAll('audio, video'));
-        if (media.length === 0) {
-          resolve(true);
-          return;
-        }
-        const startVols = media.map((m) => m.volume);
-        let step = 0;
-        const steps = ${FADE_STEPS};
-        const stepMs = ${Math.round(FADE_MS / FADE_STEPS)};
-        const fade = setInterval(() => {
-          step++;
-          const factor = Math.max(0, 1 - step / steps);
-          media.forEach((m, i) => {
-            m.volume = startVols[i] * factor;
-          });
-          if (step >= steps) {
-            clearInterval(fade);
-            resolve(true);
-          }
-        }, stepMs);
-      });
-    `)
+    wv.executeJavaScript(
+      `window.__ttaFadeTo ? window.__ttaFadeTo(0, ${FADE_MS}, ${FADE_STEPS}) : true`
+    )
       .catch(() => {})
       .finally(() => {
         this.fadingWebviews.delete(wv);
         wv.remove();
       });
   }
+
 
   // ---------- TABLETOP AUDIO (requestUrl + HTML5 Audio) ----------
   private async resolveTrackUrls(ids: string[]): Promise<string[]> {
