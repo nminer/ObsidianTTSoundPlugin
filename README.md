@@ -1,6 +1,6 @@
 # Tabletop Audio Player
 
-Play Tabletop Audio playlists and D&D Soundboard shared mixes from links in your Obsidian notes. The plugin turns supported links into inline play buttons and provides a floating mini player for playback controls.
+Play Tabletop Audio playlists, D&D Soundboard shared mixes, and Ambient Mixer soundscapes from links in your Obsidian notes. The plugin turns supported links into inline play buttons and provides a floating mini player for playback controls.
 
 ## Install
 
@@ -51,6 +51,16 @@ Copy a **share mix** link from D&D Soundboard and add it to your note. Share lin
 
 Click the inline button to load the shared mix and join its playback. D&D Soundboard links are supported on Obsidian desktop only; they are not available on mobile.
 
+### Ambient Mixer soundscapes
+
+Add a link to an Ambient Mixer soundscape page. For example:
+
+```markdown
+[The Perfect Storm](https://weather.ambient-mixer.com/the-perfect-storm)
+```
+
+In Reading view, click the inline **▶ The Perfect Storm** button to load and start the soundscape. Ambient Mixer links are supported on Obsidian desktop only; they are not available on mobile.
+
 ## Playback controls
 
 When audio is loading or playing, a mini player appears near the bottom-right of the Obsidian window. It shows the playlist label and provides:
@@ -65,10 +75,10 @@ The inline button also toggles playback: selecting the currently playing link st
 
 Playback fades in when a sound starts. When switching links, the new audio fades in as the previous audio fades out, creating a brief crossfade. Stopping fades the current audio out.
 
-Tabletop Audio playlists advance automatically when each sound finishes. After the last sound, playback returns to the first and continues looping. A single-sound link also repeats. D&D Soundboard mixes play according to the shared mix and the D&D Soundboard player.
+Tabletop Audio playlists advance automatically when each sound finishes. After the last sound, playback returns to the first and continues looping. A single-sound link also repeats. D&D Soundboard mixes and Ambient Mixer soundscapes play according to their respective sites' players.
 
 ## Notes
 
-- An internet connection is required. The plugin retrieves playlist data and audio from Tabletop Audio when you start playback. D&D Soundboard mixes load from the D&D Soundboard website.
-- Use Tabletop Audio links that include numeric sound IDs in the query string, or D&D Soundboard share links with a `/listen/<mix-code>` path. Other links are not converted into play buttons.
-- D&D Soundboard playback loads the shared mix in an embedded browser view, so the D&D Soundboard site handles its playback and mix content.
+- An internet connection is required. The plugin retrieves playlist data and audio from Tabletop Audio when you start playback. D&D Soundboard mixes and Ambient Mixer soundscapes load from their respective websites.
+- Use Tabletop Audio links that include numeric sound IDs in the query string, D&D Soundboard share links with a `/listen/<mix-code>` path, or Ambient Mixer soundscape links. Other links are not converted into play buttons.
+- D&D Soundboard and Ambient Mixer playback loads the linked page in an embedded browser view, so each site handles its own mix content and playback.

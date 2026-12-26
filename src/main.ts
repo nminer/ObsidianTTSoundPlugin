@@ -1,7 +1,7 @@
-import { Notice, Platform, Plugin, requestUrl, setCssProps } from "obsidian";
+import { Notice, Platform, Plugin, requestUrl } from "obsidian";
 
 type PlaybackState = "idle" | "loading" | "playing" | "paused";
-type AudioSource = "tabletopaudio" | "dndsoundboard";
+type AudioSource = "tabletopaudio" | "dndsoundboard" | "ambientmixer";
 
 type TtaWebview = HTMLElement & {
   src: string;
@@ -11,8 +11,8 @@ type TtaWebview = HTMLElement & {
 const FADE_MS = 2000;
 const FADE_STEPS = 20;
 
-const DND_SOUNDBOARD_PLAY_SELECTOR =
-  'main > button';
+const DND_SOUNDBOARD_PLAY_SELECTOR = "main > button";
+const AMBIENT_MIXER_PLAY_SELECTOR = "#StartPlayerButton";
 
 export default class TabletopAudioPlugin extends Plugin {
   private activeUrl: string | null = null;
@@ -36,7 +36,7 @@ export default class TabletopAudioPlugin extends Plugin {
   private activeFadeTimer: number | null = null;
   private trackCache: Map<string, string> = new Map();
 
-  // D&D Soundboard playback (off-screen Electron <webview>)
+  // Hidden <webview> playback (D&D Soundboard & Ambient Mixer)
   private activeWebview: TtaWebview | null = null;
   private fadingWebviews: Set<TtaWebview> = new Set();
 
@@ -79,6 +79,17 @@ export default class TabletopAudioPlugin extends Plugin {
             label || "D&D Soundboard",
             cleanUrl,
             "dndsoundboard",
+            []
+          );
+          link.replaceWith(btn);
+          return;
+        }
+
+        if (this.isAmbientMixerUrl(cleanUrl)) {
+          const btn = this.createPlayButton(
+            label || "Ambient Mixer",
+            cleanUrl,
+            "ambientmixer",
             []
           );
           link.replaceWith(btn);
@@ -130,8 +141,6 @@ export default class TabletopAudioPlugin extends Plugin {
     this.miniBarVolumeSlider = volumeSlider;
     this.miniBarStopBtn = stopBtn;
   }
-
-
 
   private syncAllUI() {
     const buttons =
@@ -204,6 +213,18 @@ export default class TabletopAudioPlugin extends Plugin {
     }
   }
 
+  private isAmbientMixerUrl(url: string): boolean {
+    try {
+      const parsed = new URL(url);
+      const isHost =
+        parsed.hostname === "ambient-mixer.com" ||
+        parsed.hostname.endsWith(".ambient-mixer.com");
+      return isHost && parsed.pathname.length > 1;
+    } catch {
+      return false;
+    }
+  }
+
   private createPlayButton(
     label: string,
     url: string,
@@ -233,10 +254,10 @@ export default class TabletopAudioPlugin extends Plugin {
         return;
       }
 
-      if (source === "dndsoundboard" && Platform.isMobile) {
-        new Notice(
-          "D&d soundboard links are only supported on Obsidian desktop."
-        );
+      if (source !== "tabletopaudio" && Platform.isMobile) {
+        const siteName =
+          source === "dndsoundboard" ? "D&D Soundboard" : "Ambient Mixer";
+        new Notice(`${siteName} links are only supported on Obsidian desktop.`);
         return;
       }
 
@@ -250,17 +271,28 @@ export default class TabletopAudioPlugin extends Plugin {
 
       if (source === "tabletopaudio") {
         void this.startTabletopPlayback(ttaIds, url);
+      } else if (source === "dndsoundboard") {
+        this.startHiddenWebview(
+          url,
+          DND_SOUNDBOARD_PLAY_SELECTOR,
+          "persist:dndsoundboard",
+          "D&D Soundboard"
+        );
       } else {
-        this.startDndSoundboardWebview(url);
+        this.startHiddenWebview(
+          url,
+          AMBIENT_MIXER_PLAY_SELECTOR,
+          "persist:ambientmixer",
+          "Ambient Mixer"
+        );
       }
     });
 
     return btn;
   }
 
-  // ---------- D&D SOUNDBOARD (off-screen <webview>) ----------
-
-private readonly webviewAudioHookScript = `
+  // ---------- HIDDEN WEBVIEW (D&D Soundboard & Ambient Mixer) ----------
+  private readonly webviewAudioHookScript = `
     (() => {
       if (window.__ttaAudioHooked) return;
       window.__ttaAudioHooked = true;
@@ -380,7 +412,9 @@ private readonly webviewAudioHookScript = `
     if (this.activeWebview) {
       const vol = this.masterVolume;
       this.activeWebview
-        .executeJavaScript(`window.__ttaSetVolume && window.__ttaSetVolume(${vol});`)
+        .executeJavaScript(
+          `window.__ttaSetVolume && window.__ttaSetVolume(${vol});`
+        )
         .catch(() => {});
     }
   }
@@ -392,7 +426,9 @@ private readonly webviewAudioHookScript = `
       }
       if (this.activeWebview) {
         this.activeWebview
-          .executeJavaScript(`window.__ttaSetPaused && window.__ttaSetPaused(true);`)
+          .executeJavaScript(
+            `window.__ttaSetPaused && window.__ttaSetPaused(true);`
+          )
           .catch(() => {});
       }
       this.playbackState = "paused";
@@ -405,7 +441,9 @@ private readonly webviewAudioHookScript = `
       }
       if (this.activeWebview) {
         this.activeWebview
-          .executeJavaScript(`window.__ttaSetPaused && window.__ttaSetPaused(false);`)
+          .executeJavaScript(
+            `window.__ttaSetPaused && window.__ttaSetPaused(false);`
+          )
           .catch(() => {});
       }
       this.playbackState = "playing";
@@ -413,13 +451,17 @@ private readonly webviewAudioHookScript = `
     }
   }
 
-  // ---------- D&D SOUNDBOARD (off-screen <webview>) ----------
-  private startDndSoundboardWebview(url: string) {
-    if (!document.getElementById("tta-dnd-soundboard-webview-style")) {
+  private startHiddenWebview(
+    url: string,
+    playSelector: string,
+    partition: string,
+    sourceName: string
+  ) {
+    if (!document.getElementById("tta-hidden-webview-style")) {
       const style = createEl("style");
-      style.id = "tta-dnd-soundboard-webview-style";
+      style.id = "tta-hidden-webview-style";
       style.textContent = `
-        .tta-dnd-soundboard-webview {
+        .tta-hidden-webview {
           position: fixed;
           top: 0;
           left: -9999px;
@@ -433,10 +475,10 @@ private readonly webviewAudioHookScript = `
     }
 
     const wv = document.createElement("webview") as unknown as TtaWebview;
-    wv.className = "tta-dnd-soundboard-webview";
+    wv.className = "tta-hidden-webview";
     wv.src = url;
     wv.setAttribute("allowpopups", "false");
-    wv.setAttribute("partition", "persist:dndsoundboard");
+    wv.setAttribute("partition", partition);
 
     wv.addEventListener("dom-ready", () => {
       void (async () => {
@@ -447,7 +489,7 @@ private readonly webviewAudioHookScript = `
           await wv.executeJavaScript(this.webviewAudioHookScript);
 
           const targetVol = this.masterVolume;
-          const selector = JSON.stringify(DND_SOUNDBOARD_PLAY_SELECTOR);
+          const selector = JSON.stringify(playSelector);
           const clicked = await wv.executeJavaScript(`
             new Promise((resolve) => {
               let attempts = 0;
@@ -472,8 +514,8 @@ private readonly webviewAudioHookScript = `
 
           if (!clicked) {
             console.warn(
-              "Could not find play button with selector:",
-              DND_SOUNDBOARD_PLAY_SELECTOR
+              `${sourceName}: Could not find play button with selector:`,
+              playSelector
             );
           }
 
@@ -482,7 +524,7 @@ private readonly webviewAudioHookScript = `
             this.syncAllUI();
           }
         } catch (err) {
-          console.error("D&D Soundboard webview error:", err);
+          console.error(`${sourceName} webview error:`, err);
           this.stopCurrent(false);
         }
       })();
@@ -508,7 +550,6 @@ private readonly webviewAudioHookScript = `
         wv.remove();
       });
   }
-
 
   // ---------- TABLETOP AUDIO (requestUrl + HTML5 Audio) ----------
   private async resolveTrackUrls(ids: string[]): Promise<string[]> {
