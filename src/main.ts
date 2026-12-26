@@ -26,7 +26,9 @@ export default class TabletopAudioPlugin extends Plugin {
   private miniBarLabel: HTMLSpanElement | null = null;
   private miniBarPauseBtn: HTMLButtonElement | null = null;
   private miniBarVolumeSlider: HTMLInputElement | null = null;
+  private miniBarToggleBtn: HTMLButtonElement | null = null;
   private miniBarStopBtn: HTMLButtonElement | null = null;
+  private miniBarCollapsed = false;
 
   // Tabletop Audio playback (HTML5 Audio + Blob URL)
   private activeAudio: HTMLAudioElement | null = null;
@@ -124,6 +126,12 @@ export default class TabletopAudioPlugin extends Plugin {
       this.applyVolumeToActive();
     });
 
+    const toggleBtn = document.createElement("button");
+    toggleBtn.className = "tta-mini-bar-btn tta-mini-bar-toggle";
+    toggleBtn.addEventListener("click", () => {
+      this.setMiniBarCollapsed(!this.miniBarCollapsed);
+    });
+
     const stopBtn = document.createElement("button");
     stopBtn.className = "tta-mini-bar-stop";
     stopBtn.textContent = "■ Stop";
@@ -132,6 +140,7 @@ export default class TabletopAudioPlugin extends Plugin {
     bar.appendChild(labelEl);
     bar.appendChild(pauseBtn);
     bar.appendChild(volumeSlider);
+    bar.appendChild(toggleBtn);
     bar.appendChild(stopBtn);
     document.body.appendChild(bar);
 
@@ -139,7 +148,25 @@ export default class TabletopAudioPlugin extends Plugin {
     this.miniBarLabel = labelEl;
     this.miniBarPauseBtn = pauseBtn;
     this.miniBarVolumeSlider = volumeSlider;
+    this.miniBarToggleBtn = toggleBtn;
     this.miniBarStopBtn = stopBtn;
+    this.setMiniBarCollapsed(false);
+  }
+
+  private setMiniBarCollapsed(collapsed: boolean) {
+    this.miniBarCollapsed = collapsed;
+    this.miniBar?.classList.toggle("is-collapsed", collapsed);
+
+    if (this.miniBarToggleBtn) {
+      const label = collapsed ? "Expand player" : "Minimize player";
+      this.miniBarToggleBtn.textContent = collapsed ? "+" : "−";
+      this.miniBarToggleBtn.title = label;
+      this.miniBarToggleBtn.setAttribute("aria-label", label);
+      this.miniBarToggleBtn.setAttribute(
+        "aria-expanded",
+        String(!collapsed)
+      );
+    }
   }
 
   private syncAllUI() {

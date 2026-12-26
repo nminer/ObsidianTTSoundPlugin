@@ -67,6 +67,7 @@ When audio is loading or playing, a mini player appears near the bottom-right of
 
 - **Pause / resume** — use the ⏸ button to pause and ▶ to resume.
 - **Volume** — drag the slider to adjust playback volume, including down to silence.
+- **Minimize / expand** — select **−** to hide the track name, pause, and volume controls, leaving the expand control and **Stop** button. Select **+** to restore the full player.
 - **Stop** — select **■ Stop** to stop playback.
 
 The inline button also toggles playback: selecting the currently playing link stops it; selecting a different link starts that one. You can also use the Obsidian commands **Pause / Resume Audio** and **Stop Audio** from the Command palette.

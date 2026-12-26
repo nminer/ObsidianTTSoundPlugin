@@ -35,6 +35,12 @@
   display: none;
 }
 
+.tta-mini-bar.is-collapsed .tta-mini-bar-label,
+.tta-mini-bar.is-collapsed .tta-mini-bar-btn:not(.tta-mini-bar-toggle),
+.tta-mini-bar.is-collapsed .tta-mini-bar-volume {
+  display: none;
+}
+
 .tta-mini-bar-label {
   max-width: 220px;
   overflow: hidden;
