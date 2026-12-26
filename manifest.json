@@ -1,8 +1,8 @@
 {
   "id": "tabletop-audio-player",
   "name": "Tabletop Audio Player",
-  "version": "1.0.0",
-  "minAppVersion": "1.0.0",
+  "version": "1.0.1",
+  "minAppVersion": "1.0.1",
   "description": "Inserts inline play/stop buttons for Tabletop Audio playlists.",
   "author": "Your Name",
   "isDesktopOnly": false
