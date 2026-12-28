@@ -1,6 +1,6 @@
 # Tabletop Audio Player
 
-Play Tabletop Audio playlists, D&D Soundboard shared mixes, and Ambient Mixer soundscapes from links in your Obsidian notes. The plugin turns supported links into inline play buttons and provides a floating mini player for playback controls.
+Play Tabletop Audio playlists, D&D Soundboard shared mixes, and Ambient Mixer soundscapes from links in your Obsidian notes. The plugin turns supported links into inline play buttons and provides a compact player in the right sidebar.
 
 ## Install
 
@@ -63,14 +63,18 @@ In Reading view, click the inline **▶ The Perfect Storm** button to load and s
 
 ## Playback controls
 
-When audio is loading or playing, a mini player appears near the bottom-right of the Obsidian window. It shows the playlist label and provides:
+The **Audio Player** view is available in the right sidebar. It shows the current sound and provides:
 
 - **Pause / resume** — use the ⏸ button to pause and ▶ to resume.
 - **Volume** — drag the slider to adjust playback volume, including down to silence.
-- **Minimize / expand** — select **−** to hide the track name, pause, and volume controls, leaving the expand control and **Stop** button. Select **+** to restore the full player.
-- **Stop** — select **■ Stop** to stop playback.
+- **Minimize / expand** — select **−** to hide the track name, pause, and volume controls, leaving the expand control and **Stop** button. Select **+** to restore the controls.
+- **Stop** — select **Stop** to stop playback.
 
-The inline button also toggles playback: selecting the currently playing link stops it; selecting a different link starts that one. You can also use the Obsidian commands **Pause / Resume Audio** and **Stop Audio** from the Command palette.
+The view opens in the right sidebar when the plugin loads. If you close it, reopen it with the **Open audio player** command. The inline button also toggles playback: selecting the currently playing link stops it; selecting a different link starts that one. You can also use **Pause / resume audio** and **Stop audio** from the Command palette.
+
+### Playback history
+
+The player lists the 10 most recently started links, newest first. Select a history entry to play it again. Each play is kept as its own entry, including repeats. Tabletop Audio entries represent the playlist link; D&D Soundboard and Ambient Mixer entries represent the shared mix or soundscape link. Select **Clear** to empty the history. The list is kept in memory for the current Obsidian session and resets when Obsidian closes.
 
 ## Fades and looping
 

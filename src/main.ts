@@ -1,7 +1,24 @@
-import { Notice, Platform, Plugin, requestUrl } from "obsidian";
+import {
+  ItemView,
+  Notice,
+  Platform,
+  Plugin,
+  requestUrl,
+  WorkspaceLeaf,
+} from "obsidian";
 
 type PlaybackState = "idle" | "loading" | "playing" | "paused";
 type AudioSource = "tabletopaudio" | "dndsoundboard" | "ambientmixer";
+type PlayerState = {
+  label: string;
+  playbackState: PlaybackState;
+};
+type PlaybackHistoryEntry = {
+  label: string;
+  url: string;
+  source: AudioSource;
+  tabletopTrackIds: string[];
+};
 
 type TtaWebview = HTMLElement & {
   src: string;
@@ -13,6 +30,8 @@ const FADE_STEPS = 20;
 
 const DND_SOUNDBOARD_PLAY_SELECTOR = "main > button";
 const AMBIENT_MIXER_PLAY_SELECTOR = "#StartPlayerButton";
+const PLAYER_VIEW_TYPE = "tabletop-audio-player-view";
+const PLAYBACK_HISTORY_LIMIT = 10;
 
 export default class TabletopAudioPlugin extends Plugin {
   private activeUrl: string | null = null;
@@ -20,15 +39,11 @@ export default class TabletopAudioPlugin extends Plugin {
   private activeSource: AudioSource | null = null;
   private playbackState: PlaybackState = "idle";
   private masterVolume = 1;
+  private playbackGeneration = 0;
 
-  // Global floating control bar
-  private miniBar: HTMLDivElement | null = null;
-  private miniBarLabel: HTMLSpanElement | null = null;
-  private miniBarPauseBtn: HTMLButtonElement | null = null;
-  private miniBarVolumeSlider: HTMLInputElement | null = null;
-  private miniBarToggleBtn: HTMLButtonElement | null = null;
-  private miniBarStopBtn: HTMLButtonElement | null = null;
-  private miniBarCollapsed = false;
+  private playerView: TabletopAudioView | null = null;
+  private playerCollapsed = false;
+  private playbackHistory: PlaybackHistoryEntry[] = [];
 
   // Tabletop Audio playback (HTML5 Audio + Blob URL)
   private activeAudio: HTMLAudioElement | null = null;
@@ -43,19 +58,31 @@ export default class TabletopAudioPlugin extends Plugin {
   private fadingWebviews: Set<TtaWebview> = new Set();
 
   async onload() {
-    this.createMiniBar();
+    this.registerView(PLAYER_VIEW_TYPE, (leaf) => {
+      const view = new TabletopAudioView(leaf, this);
+      this.playerView = view;
+      return view;
+    });
+
+    this.addCommand({
+      id: "open-audio-player",
+      name: "Open audio player",
+      callback: () => this.activatePlayerView(),
+    });
 
     this.addCommand({
       id: "stop-tabletop-audio",
-      name: "Stop Audio",
+      name: "Stop audio",
       callback: () => this.stopCurrent(true),
     });
 
     this.addCommand({
       id: "toggle-pause-tabletop-audio",
-      name: "Pause / Resume Audio",
+      name: "Pause / resume audio",
       callback: () => this.togglePause(),
     });
+
+    await this.activatePlayerView();
 
     this.registerMarkdownPostProcessor((element) => {
       const links = element.querySelectorAll("a.external-link");
@@ -100,73 +127,83 @@ export default class TabletopAudioPlugin extends Plugin {
     });
   }
 
-  private createMiniBar() {
-    const bar = document.createElement("div");
-    bar.className = "tta-mini-bar is-hidden";
-
-    const labelEl = document.createElement("span");
-    labelEl.className = "tta-mini-bar-label";
-
-    const pauseBtn = document.createElement("button");
-    pauseBtn.className = "tta-mini-bar-btn";
-    pauseBtn.textContent = "⏸";
-    pauseBtn.title = "Pause / Resume";
-    pauseBtn.addEventListener("click", () => this.togglePause());
-
-    const volumeSlider = document.createElement("input");
-    volumeSlider.type = "range";
-    volumeSlider.className = "tta-mini-bar-volume";
-    volumeSlider.min = "0";
-    volumeSlider.max = "1";
-    volumeSlider.step = "0.05";
-    volumeSlider.value = String(this.masterVolume);
-    volumeSlider.title = "Volume";
-    volumeSlider.addEventListener("input", () => {
-      this.masterVolume = parseFloat(volumeSlider.value);
-      this.applyVolumeToActive();
-    });
-
-    const toggleBtn = document.createElement("button");
-    toggleBtn.className = "tta-mini-bar-btn tta-mini-bar-toggle";
-    toggleBtn.addEventListener("click", () => {
-      this.setMiniBarCollapsed(!this.miniBarCollapsed);
-    });
-
-    const stopBtn = document.createElement("button");
-    stopBtn.className = "tta-mini-bar-stop";
-    stopBtn.textContent = "■ Stop";
-    stopBtn.addEventListener("click", () => this.stopCurrent(true));
-
-    bar.appendChild(labelEl);
-    bar.appendChild(pauseBtn);
-    bar.appendChild(volumeSlider);
-    bar.appendChild(toggleBtn);
-    bar.appendChild(stopBtn);
-    document.body.appendChild(bar);
-
-    this.miniBar = bar;
-    this.miniBarLabel = labelEl;
-    this.miniBarPauseBtn = pauseBtn;
-    this.miniBarVolumeSlider = volumeSlider;
-    this.miniBarToggleBtn = toggleBtn;
-    this.miniBarStopBtn = stopBtn;
-    this.setMiniBarCollapsed(false);
+  private async activatePlayerView() {
+    let leaf = this.app.workspace.getLeavesOfType(PLAYER_VIEW_TYPE)[0];
+    if (!leaf) {
+      leaf = this.app.workspace.getRightLeaf(false) ?? undefined;
+      if (!leaf) {
+        new Notice("Could not open the audio player in the right sidebar.");
+        return;
+      }
+    }
+    await leaf.setViewState({ type: PLAYER_VIEW_TYPE, active: true });
   }
 
-  private setMiniBarCollapsed(collapsed: boolean) {
-    this.miniBarCollapsed = collapsed;
-    this.miniBar?.classList.toggle("is-collapsed", collapsed);
+  setPlayerView(view: TabletopAudioView | null) {
+    this.playerView = view;
+  }
 
-    if (this.miniBarToggleBtn) {
-      const label = collapsed ? "Expand player" : "Minimize player";
-      this.miniBarToggleBtn.textContent = collapsed ? "+" : "−";
-      this.miniBarToggleBtn.title = label;
-      this.miniBarToggleBtn.setAttribute("aria-label", label);
-      this.miniBarToggleBtn.setAttribute(
-        "aria-expanded",
-        String(!collapsed)
-      );
-    }
+  getPlayerState(): PlayerState {
+    return {
+      label: this.activeLabel,
+      playbackState: this.playbackState,
+    };
+  }
+
+  setVolume(volume: number) {
+    this.masterVolume = volume;
+    this.applyVolumeToActive();
+  }
+
+  getVolume() {
+    return this.masterVolume;
+  }
+
+  setPlayerCollapsed(collapsed: boolean) {
+    this.playerCollapsed = collapsed;
+    this.playerView?.updatePlayer(this.getPlayerState(), this.masterVolume);
+  }
+
+  isPlayerCollapsed() {
+    return this.playerCollapsed;
+  }
+
+  getPlaybackHistory(): readonly PlaybackHistoryEntry[] {
+    return this.playbackHistory;
+  }
+
+  clearPlaybackHistory() {
+    this.playbackHistory = [];
+    this.playerView?.updateHistory(this.playbackHistory);
+  }
+
+  private recordPlayedLink(
+    label: string,
+    url: string,
+    source: AudioSource,
+    tabletopTrackIds: string[]
+  ) {
+    this.playbackHistory.unshift({
+      label,
+      url,
+      source,
+      tabletopTrackIds: [...tabletopTrackIds],
+    });
+    this.playbackHistory.length = Math.min(
+      this.playbackHistory.length,
+      PLAYBACK_HISTORY_LIMIT
+    );
+    this.playerView?.updateHistory(this.playbackHistory);
+  }
+
+  replayHistoryEntry(entry: PlaybackHistoryEntry) {
+    this.startLink(
+      entry.label,
+      entry.url,
+      entry.source,
+      entry.tabletopTrackIds,
+      false
+    );
   }
 
   private syncAllUI() {
@@ -192,28 +229,7 @@ export default class TabletopAudioPlugin extends Plugin {
       }
     });
 
-    if (
-      this.miniBar &&
-      this.miniBarLabel &&
-      this.miniBarPauseBtn &&
-      this.miniBarStopBtn
-    ) {
-      if (this.playbackState === "idle" || !this.activeUrl) {
-        this.miniBar.classList.add("is-hidden");
-      } else {
-        this.miniBar.classList.remove("is-hidden");
-        const prefix =
-          this.playbackState === "loading"
-            ? "⏳ Loading: "
-            : this.playbackState === "paused"
-            ? "⏸ "
-            : "♫ ";
-        this.miniBarLabel.textContent = `${prefix}${this.activeLabel}`;
-        this.miniBarPauseBtn.textContent =
-          this.playbackState === "paused" ? "▶" : "⏸";
-        this.miniBarPauseBtn.disabled = this.playbackState === "loading";
-      }
-    }
+    this.playerView?.updatePlayer(this.getPlayerState(), this.masterVolume);
   }
 
   private extractTabletopTrackIds(url: string): string[] {
@@ -281,41 +297,61 @@ export default class TabletopAudioPlugin extends Plugin {
         return;
       }
 
-      if (source !== "tabletopaudio" && Platform.isMobile) {
-        const siteName =
-          source === "dndsoundboard" ? "D&D Soundboard" : "Ambient Mixer";
-        new Notice(`${siteName} links are only supported on Obsidian desktop.`);
-        return;
-      }
-
-      this.releaseCurrentPlayer(true);
-
-      this.activeUrl = url;
-      this.activeLabel = label;
-      this.activeSource = source;
-      this.playbackState = "loading";
-      this.syncAllUI();
-
-      if (source === "tabletopaudio") {
-        void this.startTabletopPlayback(ttaIds, url);
-      } else if (source === "dndsoundboard") {
-        this.startHiddenWebview(
-          url,
-          DND_SOUNDBOARD_PLAY_SELECTOR,
-          "persist:dndsoundboard",
-          "D&D Soundboard"
-        );
-      } else {
-        this.startHiddenWebview(
-          url,
-          AMBIENT_MIXER_PLAY_SELECTOR,
-          "persist:ambientmixer",
-          "Ambient Mixer"
-        );
-      }
+      this.startLink(label, url, source, ttaIds, true);
     });
 
     return btn;
+  }
+
+  private startLink(
+    label: string,
+    url: string,
+    source: AudioSource,
+    tabletopTrackIds: string[],
+    recordHistory: boolean
+  ) {
+    if (source !== "tabletopaudio" && Platform.isMobile) {
+      const siteName =
+        source === "dndsoundboard" ? "D&D Soundboard" : "Ambient Mixer";
+      new Notice(`${siteName} links are only supported on Obsidian desktop.`);
+      return;
+    }
+
+    const generation = ++this.playbackGeneration;
+    this.releaseCurrentPlayer(true);
+
+    this.activeUrl = url;
+    this.activeLabel = label;
+    this.activeSource = source;
+    this.playbackState = "loading";
+    this.syncAllUI();
+
+    if (source === "tabletopaudio") {
+      void this.startTabletopPlayback(
+        tabletopTrackIds,
+        url,
+        generation,
+        recordHistory
+      );
+    } else if (source === "dndsoundboard") {
+      this.startHiddenWebview(
+        url,
+        DND_SOUNDBOARD_PLAY_SELECTOR,
+        "persist:dndsoundboard",
+        "D&D Soundboard",
+        generation,
+        recordHistory
+      );
+    } else {
+      this.startHiddenWebview(
+        url,
+        AMBIENT_MIXER_PLAY_SELECTOR,
+        "persist:ambientmixer",
+        "Ambient Mixer",
+        generation,
+        recordHistory
+      );
+    }
   }
 
   // ---------- HIDDEN WEBVIEW (D&D Soundboard & Ambient Mixer) ----------
@@ -446,7 +482,7 @@ export default class TabletopAudioPlugin extends Plugin {
     }
   }
 
-  private togglePause() {
+  togglePause() {
     if (this.playbackState === "playing") {
       if (this.activeAudio) {
         this.activeAudio.pause();
@@ -482,7 +518,9 @@ export default class TabletopAudioPlugin extends Plugin {
     url: string,
     playSelector: string,
     partition: string,
-    sourceName: string
+    sourceName: string,
+    generation: number,
+    recordHistory: boolean
   ) {
     if (!document.getElementById("tta-hidden-webview-style")) {
       const style = createEl("style");
@@ -509,7 +547,13 @@ export default class TabletopAudioPlugin extends Plugin {
 
     wv.addEventListener("dom-ready", () => {
       void (async () => {
-        if (this.activeUrl !== url || this.activeWebview !== wv) return;
+        if (
+          this.activeUrl !== url ||
+          this.playbackGeneration !== generation ||
+          this.activeWebview !== wv
+        ) {
+          return;
+        }
 
         try {
           // Install the hook BEFORE clicking play so new Audio() / AudioContext are captured
@@ -539,18 +583,34 @@ export default class TabletopAudioPlugin extends Plugin {
             });
           `);
 
+          if (this.playbackGeneration !== generation) return;
+
           if (!clicked) {
             console.warn(
               `${sourceName}: Could not find play button with selector:`,
               playSelector
             );
+            this.stopCurrent(false);
+            return;
           }
 
-          if (this.activeUrl === url) {
+          if (
+            this.activeUrl === url &&
+            this.playbackGeneration === generation
+          ) {
             this.playbackState = "playing";
+            if (recordHistory && this.activeSource) {
+              this.recordPlayedLink(
+                this.activeLabel,
+                url,
+                this.activeSource,
+                []
+              );
+            }
             this.syncAllUI();
           }
         } catch (err) {
+          if (this.playbackGeneration !== generation) return;
           console.error(`${sourceName} webview error:`, err);
           this.stopCurrent(false);
         }
@@ -618,39 +678,66 @@ export default class TabletopAudioPlugin extends Plugin {
       .filter((u): u is string => Boolean(u));
   }
 
-  private async startTabletopPlayback(ids: string[], url: string) {
+  private async startTabletopPlayback(
+    ids: string[],
+    url: string,
+    generation: number,
+    recordHistory: boolean
+  ) {
     try {
       const tracks = await this.resolveTrackUrls(ids);
+      if (
+        this.activeUrl !== url ||
+        this.playbackGeneration !== generation
+      ) {
+        return;
+      }
+
       if (tracks.length === 0) {
         console.error("No MP3 URLs resolved for IDs:", ids);
         this.stopCurrent(false);
         return;
       }
 
-      if (this.activeUrl !== url) return;
-
       this.activeTracks = tracks;
       this.activeTrackIndex = 0;
 
-      await this.loadAndPlay(tracks[0], url, true);
+      await this.loadAndPlay(tracks[0], url, true, generation);
 
-      if (this.activeUrl === url) {
+      if (
+        this.activeUrl === url &&
+        this.playbackGeneration === generation
+      ) {
         this.playbackState = "playing";
+        if (recordHistory) {
+          this.recordPlayedLink(this.activeLabel, url, "tabletopaudio", ids);
+        }
         this.syncAllUI();
       }
     } catch (err) {
+      if (this.playbackGeneration !== generation) return;
       console.error("TTA playback error:", err);
       this.stopCurrent(false);
     }
   }
 
-  private async loadAndPlay(mp3Url: string, url: string, fadeIn: boolean) {
+  private async loadAndPlay(
+    mp3Url: string,
+    url: string,
+    fadeIn: boolean,
+    generation: number
+  ) {
     const res = await requestUrl({
       url: mp3Url,
       headers: { Referer: "https://tabletopaudio.com/" },
     });
 
-    if (this.activeUrl !== url) return;
+    if (
+      this.activeUrl !== url ||
+      this.playbackGeneration !== generation
+    ) {
+      return;
+    }
 
     if (this.activeAudio) {
       this.fadeOutAndCleanupAudio(
@@ -673,13 +760,14 @@ export default class TabletopAudioPlugin extends Plugin {
       if (
         this.activeAudio === audio &&
         this.activeTracks.length > 0 &&
-        this.activeUrl === url
+        this.activeUrl === url &&
+        this.playbackGeneration === generation
       ) {
         this.activeTrackIndex =
           (this.activeTrackIndex + 1) % this.activeTracks.length;
         const nextTrack = this.activeTracks[this.activeTrackIndex];
         if (nextTrack) {
-          void this.loadAndPlay(nextTrack, url, true);
+          void this.loadAndPlay(nextTrack, url, true, generation);
         }
       }
     });
@@ -687,6 +775,8 @@ export default class TabletopAudioPlugin extends Plugin {
     this.activeAudio = audio;
     this.activeObjectUrl = objectUrl;
     await audio.play();
+
+    if (this.playbackGeneration !== generation) return;
 
     if (fadeIn) {
       this.activeFadeTimer = this.fadeVolume(
@@ -771,7 +861,8 @@ export default class TabletopAudioPlugin extends Plugin {
     }
   }
 
-  private stopCurrent(withFade: boolean) {
+  stopCurrent(withFade: boolean) {
+    this.playbackGeneration++;
     this.releaseCurrentPlayer(withFade);
 
     this.activeUrl = null;
@@ -788,9 +879,182 @@ export default class TabletopAudioPlugin extends Plugin {
     this.stopCurrent(false);
     this.fadingWebviews.forEach((wv) => wv.remove());
     this.fadingWebviews.clear();
-    if (this.miniBar) {
-      this.miniBar.remove();
-      this.miniBar = null;
+  }
+}
+
+class TabletopAudioView extends ItemView {
+  private playerEl: HTMLDivElement | null = null;
+  private labelEl: HTMLDivElement | null = null;
+  private historyListEl: HTMLOListElement | null = null;
+  private clearHistoryBtn: HTMLButtonElement | null = null;
+  private pauseBtn: HTMLButtonElement | null = null;
+  private volumeSlider: HTMLInputElement | null = null;
+  private toggleBtn: HTMLButtonElement | null = null;
+  private stopBtn: HTMLButtonElement | null = null;
+  private controlsEl: HTMLDivElement | null = null;
+
+  constructor(
+    leaf: WorkspaceLeaf,
+    private readonly plugin: TabletopAudioPlugin
+  ) {
+    super(leaf);
+  }
+
+  getViewType() {
+    return PLAYER_VIEW_TYPE;
+  }
+
+  getDisplayText() {
+    return "Audio player";
+  }
+
+  getIcon() {
+    return "music";
+  }
+
+  async onOpen() {
+    this.plugin.setPlayerView(this);
+    this.contentEl.empty();
+    this.contentEl.addClass("tta-player-view");
+
+    this.playerEl = this.contentEl.createDiv({ cls: "tta-player-current" });
+    this.labelEl = this.playerEl.createDiv({ cls: "tta-player-label" });
+
+    this.controlsEl = this.playerEl.createDiv({ cls: "tta-player-controls" });
+
+    this.pauseBtn = this.controlsEl.createEl("button", {
+      cls: "tta-player-button",
+      attr: { "aria-label": "Pause playback", title: "Pause / resume" },
+    });
+    this.pauseBtn.addEventListener("click", () => this.plugin.togglePause());
+
+    this.volumeSlider = this.controlsEl.createEl("input", {
+      cls: "tta-player-volume",
+      attr: {
+        type: "range",
+        min: "0",
+        max: "1",
+        step: "0.05",
+        "aria-label": "Volume",
+        title: "Volume",
+      },
+    });
+    this.volumeSlider.addEventListener("input", () => {
+      this.plugin.setVolume(Number(this.volumeSlider?.value ?? 1));
+    });
+
+    this.toggleBtn = this.controlsEl.createEl("button", {
+      cls: "tta-player-button tta-player-toggle",
+    });
+    this.toggleBtn.addEventListener("click", () => {
+      this.plugin.setPlayerCollapsed(!this.plugin.isPlayerCollapsed());
+    });
+
+    this.stopBtn = this.controlsEl.createEl("button", {
+      text: "Stop",
+      cls: "tta-player-stop",
+      attr: { title: "Stop playback" },
+    });
+    this.stopBtn.addEventListener("click", () => this.plugin.stopCurrent(true));
+
+    const historySection = this.contentEl.createDiv({
+      cls: "tta-player-history",
+    });
+    const historyHeader = historySection.createDiv({
+      cls: "tta-player-history-header",
+    });
+    historyHeader.createEl("h3", {
+      text: "Recently played",
+      cls: "tta-player-history-title",
+    });
+    this.clearHistoryBtn = historyHeader.createEl("button", {
+      text: "Clear",
+      cls: "tta-player-history-clear",
+      attr: { title: "Clear playback history" },
+    });
+    this.clearHistoryBtn.addEventListener("click", () =>
+      this.plugin.clearPlaybackHistory()
+    );
+    this.historyListEl = historySection.createEl("ol", {
+      cls: "tta-player-history-list",
+    });
+
+    this.updatePlayer(this.plugin.getPlayerState(), this.plugin.getVolume());
+    this.updateHistory(this.plugin.getPlaybackHistory());
+  }
+
+  async onClose() {
+    this.plugin.setPlayerView(null);
+    this.contentEl.empty();
+  }
+
+  updatePlayer(state: PlayerState, volume: number) {
+    if (
+      !this.labelEl ||
+      !this.pauseBtn ||
+      !this.volumeSlider ||
+      !this.toggleBtn ||
+      !this.stopBtn
+    ) {
+      return;
     }
+
+    if (state.playbackState === "idle") {
+      this.labelEl.textContent = "Nothing playing";
+    } else {
+      const prefix =
+        state.playbackState === "loading"
+          ? "⏳ Loading: "
+          : state.playbackState === "paused"
+          ? "⏸ "
+          : "♫ ";
+      this.labelEl.textContent = `${prefix}${state.label}`;
+    }
+
+    this.pauseBtn.textContent =
+      state.playbackState === "paused" ? "▶" : "⏸";
+    this.pauseBtn.disabled =
+      state.playbackState !== "playing" && state.playbackState !== "paused";
+    this.pauseBtn.setAttribute(
+      "aria-label",
+      state.playbackState === "paused" ? "Resume playback" : "Pause playback"
+    );
+    this.volumeSlider.value = String(volume);
+    this.stopBtn.disabled = state.playbackState === "idle";
+
+    const collapsed = this.plugin.isPlayerCollapsed();
+    this.playerEl?.classList.toggle("is-collapsed", collapsed);
+    const toggleLabel = collapsed ? "Expand player" : "Minimize player";
+    this.toggleBtn.textContent = collapsed ? "+" : "−";
+    this.toggleBtn.title = toggleLabel;
+    this.toggleBtn.setAttribute("aria-label", toggleLabel);
+    this.toggleBtn.setAttribute("aria-expanded", String(!collapsed));
+  }
+
+  updateHistory(history: readonly PlaybackHistoryEntry[]) {
+    if (!this.historyListEl || !this.clearHistoryBtn) return;
+
+    this.historyListEl.empty();
+    this.clearHistoryBtn.disabled = history.length === 0;
+
+    if (history.length === 0) {
+      this.historyListEl.createEl("li", {
+        text: "No recently played audio",
+        cls: "tta-player-history-empty",
+      });
+      return;
+    }
+
+    history.forEach((entry) => {
+      const item = this.historyListEl?.createEl("li");
+      const playButton = item?.createEl("button", {
+        text: entry.label,
+        cls: "tta-player-history-item",
+        attr: { title: `Play ${entry.label} again` },
+      });
+      playButton?.addEventListener("click", () =>
+        this.plugin.replayHistoryEntry(entry)
+      );
+    });
   }
 }
