@@ -41,6 +41,17 @@ For a single sound:
 [Forest](https://tabletopaudio.com/index.html?536)
 ```
 
+### Local audio files
+
+Link to an audio file stored inside your vault. Both wikilinks and Markdown links are supported:
+
+```markdown
+[[Audio/forest.mp3|Forest ambience]]
+[Rain ambience](Audio/rain.ogg)
+```
+
+MP3, WAV, OGG, M4A, and FLAC files become play buttons in Reading view. Local audio uses the same sidebar player controls, looping, and playback history as other sounds. The plugin resolves and reads these files through the current vault; absolute paths to files outside the vault are not supported.
+
 ### D&D Soundboard shared mixes
 
 Copy a **share mix** link from D&D Soundboard and add it to your note. Share links use the `dndsoundboard.com/listen/` address, followed by the mix code:
@@ -74,7 +85,7 @@ The view opens in the right sidebar when the plugin loads. If you close it, reop
 
 ### Playback history
 
-The player lists the 10 most recently started links, newest first. Select a history entry to play it again. Each play is kept as its own entry, including repeats. Tabletop Audio entries represent the playlist link; D&D Soundboard and Ambient Mixer entries represent the shared mix or soundscape link. Select **Clear** to empty the history. The list is kept in memory for the current Obsidian session and resets when Obsidian closes.
+The player lists the 10 most recently started links, newest first. Select a history entry to play it again. Each play is kept as its own entry, including repeats. Tabletop Audio entries represent the playlist link; D&D Soundboard and Ambient Mixer entries represent the shared mix or soundscape link; local audio entries represent the vault file. Select **Clear** to empty the history. The list is kept in memory for the current Obsidian session and resets when Obsidian closes.
 
 ## Fades and looping
 
@@ -85,5 +96,5 @@ Tabletop Audio playlists advance automatically when each sound finishes. After t
 ## Notes
 
 - An internet connection is required. The plugin retrieves playlist data and audio from Tabletop Audio when you start playback. D&D Soundboard mixes and Ambient Mixer soundscapes load from their respective websites.
-- Use Tabletop Audio links that include numeric sound IDs in the query string, D&D Soundboard share links with a `/listen/<mix-code>` path, or Ambient Mixer soundscape links. Other links are not converted into play buttons.
+- Use Tabletop Audio links that include numeric sound IDs in the query string, D&D Soundboard share links with a `/listen/<mix-code>` path, Ambient Mixer soundscape links, or supported audio-file links inside the vault. Other links are not converted into play buttons.
 - D&D Soundboard and Ambient Mixer playback loads the linked page in an embedded browser view, so each site handles its own mix content and playback.

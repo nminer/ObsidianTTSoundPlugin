@@ -4,11 +4,16 @@ import {
   Platform,
   Plugin,
   requestUrl,
+  TFile,
   WorkspaceLeaf,
 } from "obsidian";
 
 type PlaybackState = "idle" | "loading" | "playing" | "paused";
-type AudioSource = "tabletopaudio" | "dndsoundboard" | "ambientmixer";
+type AudioSource =
+  | "tabletopaudio"
+  | "dndsoundboard"
+  | "ambientmixer"
+  | "local";
 type PlayerState = {
   label: string;
   playbackState: PlaybackState;
@@ -32,6 +37,13 @@ const DND_SOUNDBOARD_PLAY_SELECTOR = "main > button";
 const AMBIENT_MIXER_PLAY_SELECTOR = "#StartPlayerButton";
 const PLAYER_VIEW_TYPE = "tabletop-audio-player-view";
 const PLAYBACK_HISTORY_LIMIT = 10;
+const LOCAL_AUDIO_MIME_TYPES: Record<string, string> = {
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  m4a: "audio/mp4",
+  flac: "audio/flac",
+};
 
 export default class TabletopAudioPlugin extends Plugin {
   private activeUrl: string | null = null;
@@ -84,10 +96,13 @@ export default class TabletopAudioPlugin extends Plugin {
 
     await this.activatePlayerView();
 
-    this.registerMarkdownPostProcessor((element) => {
-      const links = element.querySelectorAll("a.external-link");
+    this.registerMarkdownPostProcessor((element, context) => {
+      const links = element.querySelectorAll(
+        "a.external-link, a.internal-link"
+      );
       links.forEach((link) => {
         const href = link.getAttribute("href") || "";
+        const linkPath = link.getAttribute("data-href") || href;
         const cleanUrl = href.replace(/^http:/, "https:");
         const label = link.textContent?.trim();
 
@@ -122,9 +137,33 @@ export default class TabletopAudioPlugin extends Plugin {
             []
           );
           link.replaceWith(btn);
+          return;
+        }
+
+        if (!/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(linkPath)) {
+          const file = this.app.metadataCache.getFirstLinkpathDest(
+            linkPath,
+            context.sourcePath
+          );
+          if (file && this.isSupportedLocalAudio(file)) {
+            const btn = this.createPlayButton(
+              label || file.basename,
+              file.path,
+              "local",
+              []
+            );
+            link.replaceWith(btn);
+          }
         }
       });
     });
+  }
+
+  private isSupportedLocalAudio(file: TFile) {
+    return Object.prototype.hasOwnProperty.call(
+      LOCAL_AUDIO_MIME_TYPES,
+      file.extension.toLowerCase()
+    );
   }
 
   private async activatePlayerView() {
@@ -310,7 +349,10 @@ export default class TabletopAudioPlugin extends Plugin {
     tabletopTrackIds: string[],
     recordHistory: boolean
   ) {
-    if (source !== "tabletopaudio" && Platform.isMobile) {
+    if (
+      (source === "dndsoundboard" || source === "ambientmixer") &&
+      Platform.isMobile
+    ) {
       const siteName =
         source === "dndsoundboard" ? "D&D Soundboard" : "Ambient Mixer";
       new Notice(`${siteName} links are only supported on Obsidian desktop.`);
@@ -342,7 +384,7 @@ export default class TabletopAudioPlugin extends Plugin {
         generation,
         recordHistory
       );
-    } else {
+    } else if (source === "ambientmixer") {
       this.startHiddenWebview(
         url,
         AMBIENT_MIXER_PLAY_SELECTOR,
@@ -351,6 +393,8 @@ export default class TabletopAudioPlugin extends Plugin {
         generation,
         recordHistory
       );
+    } else {
+      void this.startLocalPlayback(url, generation, recordHistory);
     }
   }
 
@@ -678,6 +722,41 @@ export default class TabletopAudioPlugin extends Plugin {
       .filter((u): u is string => Boolean(u));
   }
 
+  private async startLocalPlayback(
+    filePath: string,
+    generation: number,
+    recordHistory: boolean
+  ) {
+    try {
+      const file = this.app.vault.getAbstractFileByPath(filePath);
+      if (!(file instanceof TFile) || !this.isSupportedLocalAudio(file)) {
+        new Notice("Could not find a supported audio file in the vault.");
+        this.stopCurrent(false);
+        return;
+      }
+
+      this.activeTracks = [file.path];
+      this.activeTrackIndex = 0;
+      await this.loadAndPlay(file.path, file.path, true, generation);
+
+      if (
+        this.activeUrl === file.path &&
+        this.playbackGeneration === generation
+      ) {
+        this.playbackState = "playing";
+        if (recordHistory) {
+          this.recordPlayedLink(this.activeLabel, file.path, "local", []);
+        }
+        this.syncAllUI();
+      }
+    } catch (err) {
+      if (this.playbackGeneration !== generation) return;
+      console.error("Local audio playback error:", err);
+      new Notice(`Could not play local audio file: ${filePath}`);
+      this.stopCurrent(false);
+    }
+  }
+
   private async startTabletopPlayback(
     ids: string[],
     url: string,
@@ -727,10 +806,25 @@ export default class TabletopAudioPlugin extends Plugin {
     fadeIn: boolean,
     generation: number
   ) {
-    const res = await requestUrl({
-      url: mp3Url,
-      headers: { Referer: "https://tabletopaudio.com/" },
-    });
+    let blob: Blob;
+    if (this.activeSource === "local") {
+      const file = this.app.vault.getAbstractFileByPath(mp3Url);
+      if (!(file instanceof TFile)) {
+        throw new Error(`Local audio file not found: ${mp3Url}`);
+      }
+      const mimeType = LOCAL_AUDIO_MIME_TYPES[file.extension.toLowerCase()];
+      if (!mimeType) {
+        throw new Error(`Unsupported local audio format: ${file.extension}`);
+      }
+      const data = await this.app.vault.readBinary(file);
+      blob = new Blob([data], { type: mimeType });
+    } else {
+      const res = await requestUrl({
+        url: mp3Url,
+        headers: { Referer: "https://tabletopaudio.com/" },
+      });
+      blob = new Blob([res.arrayBuffer], { type: "audio/mpeg" });
+    }
 
     if (
       this.activeUrl !== url ||
@@ -751,7 +845,6 @@ export default class TabletopAudioPlugin extends Plugin {
       this.activeFadeTimer = null;
     }
 
-    const blob = new Blob([res.arrayBuffer], { type: "audio/mpeg" });
     const objectUrl = URL.createObjectURL(blob);
     const audio = new Audio(objectUrl);
     audio.volume = fadeIn ? 0 : this.masterVolume;

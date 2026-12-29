@@ -1,9 +1,9 @@
 {
   "id": "tabletop-audio-player",
   "name": "Tabletop Audio Player",
-  "version": "1.0.1",
-  "minAppVersion": "1.0.1",
-  "description": "Inserts inline play/stop buttons for Tabletop Audio playlists.",
+  "version": "1.0.2",
+  "minAppVersion": "1.0.2",
+  "description": "Play Tabletop Audio playlists, D&D Soundboard mixes, Ambient Mixer scenes, and local vault audio.",
   "author": "Your Name",
   "isDesktopOnly": false
 }
