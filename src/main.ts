@@ -94,8 +94,6 @@ export default class TabletopAudioPlugin extends Plugin {
       callback: () => this.togglePause(),
     });
 
-    await this.activatePlayerView();
-
     this.registerMarkdownPostProcessor((element, context) => {
       const links = element.querySelectorAll(
         "a.external-link, a.internal-link"
@@ -157,6 +155,8 @@ export default class TabletopAudioPlugin extends Plugin {
         }
       });
     });
+
+    await this.activatePlayerView();
   }
 
   private isSupportedLocalAudio(file: TFile) {
